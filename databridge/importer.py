@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from .parser import ParseError
-
+from .records import ConflictError
 
 @dataclass(frozen=True)
 class RowError:
@@ -27,10 +27,10 @@ class ImportService:
         for number, line in enumerate(lines, start=1):
             try:
                 reading = self.decoder.decode(source, line)
-                self.store.save(reading)
-                imported += 1
+                if self.store.save(reading):
+                    imported += 1
                 accepted += 1
-            except ParseError as exc:
+            except (ParseError, ConflictError) as exc:
                 errors.append(RowError(number, str(exc)))
         if not errors:
             status = "SUCCESS"
