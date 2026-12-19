@@ -65,3 +65,26 @@ class DB02Idempotency(unittest.TestCase):
         self.app.runner.run("J2", "b", ["X,7"])
         self.assertEqual(self.app.analytics.summary("a")["total"], 5)
         self.assertEqual(self.app.analytics.summary("b")["total"], 7)
+
+class DB03Retry(unittest.TestCase):
+    """Повтор после ошибки с тем же job_id должен позволить завершить работу."""
+
+    def setUp(self):
+        self.app = Application()
+
+    def test_retry_after_partial_completes(self):
+        first = self.app.runner.run("J9", "s", ["A,1", "B,x"])
+        self.assertEqual(first.status, "PARTIAL")
+        second = self.app.runner.run("J9", "s", ["A,1", "B,2"])
+        self.assertEqual(second.status, "SUCCESS")
+        self.assertEqual(self.app.analytics.summary("s"), {"count": 2, "total": 3})
+
+    def test_retry_after_failed_completes(self):
+        self.assertEqual(self.app.runner.run("J9", "s", ["x"]).status, "FAILED")
+        self.assertEqual(self.app.runner.run("J9", "s", ["A,4"]).status, "SUCCESS")
+
+    def test_completed_job_is_skipped(self):
+        self.app.runner.run("J9", "s", ["A,1"])
+        again = self.app.runner.run("J9", "s", ["A,1"])
+        self.assertEqual(again.status, "SKIPPED")
+        self.assertEqual(self.app.analytics.summary("s")["count"], 1)
