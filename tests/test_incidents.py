@@ -32,3 +32,36 @@ class DB01RowErrors(unittest.TestCase):
         result = self.app.runner.run("J1", "s", ["A,0", "B,5"])
         self.assertEqual((result.status, result.imported, len(result.errors)),
                          ("SUCCESS", 2, 0))
+
+class DB02Idempotency(unittest.TestCase):
+    """Ключ (источник, внешний id): повтор не увеличивает итог, смена значения — конфликт."""
+
+    def setUp(self):
+        self.app = Application()
+
+    def test_same_record_in_other_job_not_double_counted(self):
+        self.app.runner.run("J1", "s", ["A,10"])
+        result = self.app.runner.run("J2", "s", ["A,10"])
+        self.assertEqual(result.status, "SUCCESS")
+        self.assertEqual(result.imported, 0)
+        self.assertEqual(self.app.analytics.summary("s"), {"count": 1, "total": 10})
+
+    def test_changed_value_is_conflict(self):
+        self.app.runner.run("J1", "s", ["A,10"])
+        result = self.app.runner.run("J2", "s", ["A,99"])
+        self.assertEqual(result.status, "FAILED")
+        self.assertEqual([e.line for e in result.errors], [1])
+        self.assertIn("конфликт", result.errors[0].reason)
+        self.assertEqual(self.app.analytics.summary("s"), {"count": 1, "total": 10})
+
+    def test_duplicates_and_conflict_inside_one_file(self):
+        result = self.app.runner.run("J1", "s", ["A,10", "A,10", "A,11"])
+        self.assertEqual(result.status, "PARTIAL")
+        self.assertEqual([e.line for e in result.errors], [3])
+        self.assertEqual(self.app.analytics.summary("s"), {"count": 1, "total": 10})
+
+    def test_same_id_in_different_sources_is_not_duplicate(self):
+        self.app.runner.run("J1", "a", ["X,5"])
+        self.app.runner.run("J2", "b", ["X,7"])
+        self.assertEqual(self.app.analytics.summary("a")["total"], 5)
+        self.assertEqual(self.app.analytics.summary("b")["total"], 7)
